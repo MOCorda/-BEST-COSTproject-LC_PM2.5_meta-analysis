@@ -1,0 +1,544 @@
+---
+title: "Meta Analysis"
+author: "Elia Gonzato"
+date: "2024-06-20"
+output: html_document
+---
+
+load libraries
+
+```{r, warning=F,message=F}
+library(pacman)
+p_load(metafor,
+       meta,
+       readxl,
+       grid,
+       gdata,
+       dplyr,
+       ggplot2,
+       forestploter,
+       writexl,
+       dosresmeta)
+```
+
+Load dataset that contains estimate
+
+```{r, warning=F,message=F,eval=FALSE}
+estimates=readxl::read_xlsx("~\\Desktop\\Mariana\\Data\\df.xlsx",sheet=2)[-1,] %>% 
+  filter(!(is.na(PMID)) & Estimate == 'Cont') %>% 
+  mutate(author=field_citation_value,
+         Author=substr(author, 1, nchar(author) - 6),
+         Year=substr(author, nchar(author) - 4, nchar(author)),
+         increment=ifelse(cohort_exp_level_rr=='NR',10,cohort_exp_level_rr),
+         point=effect_size,
+         #specificity=ifelse(is.na(specificity),sex,specificity),
+         metric=ifelse(outcome_type=='Incidence & Mortality','Incidence',outcome_type)) %>% 
+  select(Author,Year,Country,acause,sex,metric,point,lower,upper,specificity,group,Models,Estimate,increment,Labels,sub) %>% 
+  mutate(across(c(point,increment,lower,upper),as.numeric),
+         beta=log(point^(10/increment)),
+         se=((log(upper)/(10/increment))-(log(lower)/(10/increment)))/(qnorm(0.975)*2),
+         Country=ifelse(is.na(Labels),Country,paste(Country,' (',Labels,')',sep=''))) %>% 
+  filter(increment < 100) %>% 
+  group_by(Author) %>% 
+  mutate(authid=cur_group_id())%>% 
+  filter(!(Author %in% c('Liang et al.', 'Huang et al.','Yorifuji T et al.','Sifaki-Pistolla et al.')))
+```
+
+
+## Characteristics of studies included
+
+```{r}
+table.metrics=estimates %>% 
+  group_by(Author, metric)
+table(table.metrics$metric)
+```
+
+
+### Incidence
+
+#### Main
+
+```{r}
+both=estimates %>% 
+  filter(metric=='Incidence' & Models=='Fully adjusted plus') 
+```
+
+Compute fixed effect model:
+
+```{r}
+# fixed effects
+fixed.incidence=metagen(beta,se,data=both,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=TRUE,comb.random=FALSE,sm="RR")
+# random effects
+random.incidence=metagen(beta,se,data=both,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=FALSE,comb.random=TRUE,
+                     method.tau="PM",prediction=TRUE,hakn=TRUE,sm="RR")
+```
+
+Summary of fixed eff
+
+```{r}
+summary(fixed.incidence)
+```
+
+
+Summary of the random eff
+
+```{r}
+summary(random.incidence)
+```
+
+Forest plot of the model of election
+
+```{r}
+meta::forest(random.incidence,
+             sortvar=TE,
+             #fill='lightgrey',
+             #layout = "BMJ",
+             #type.study='circle',
+             psize=rep(0.3,11),
+             lty.equi = 2,
+             cex = 0.3,
+             #circlesize=0.8,
+             #rightlabs=c('RR', "95% CI", "Weight"),
+             header.line='both',
+             weight.study='same',
+             col.circle='black',
+             col.lines='black',
+             ff.random='bold',
+             ff.predict='bold',
+             ff.hetstat='bold',
+             ff.test.overall='bold',
+             ff.random.labels = 'bold',
+             col.diamond.random='navy',
+             col.predict='red',
+             leftcols=c("Author",'Year','Country'),
+             leftlabs = c("Author", 'Year','Country'))
+```
+
+Funnel plot
+
+```{r}
+et=metabias(random.incidence,'linreg')
+# extract estimate
+estimate=random.incidence$TE.random
+se=random.incidence$seTE.random
+se.seq=seq(0, max(both$se)+0.02, 0.01)
+#Compute vectors of the lower-limit and upper limit values for
+#the 95% CI region
+ll95 = estimate-(1.96*se.seq)
+ul95 = estimate+(1.96*se.seq)
+#
+seq.mean=seq(0,0.25,by=0.1)
+#You can ignore it.
+dfcenter=data.frame(y=estimate,
+                    x=seq(0,max(both$se)+0.02,0.01))
+dfCI = data.frame(ll95, ul95, se.seq, estimate)
+# Define fill colors for contour
+ggplot(data=both,aes(x=se,y=beta))+
+  geom_line(aes(x = se.seq, y = ll95), data = dfCI,col='black',alpha=0.8,lty=2) +
+  geom_line(aes(x = se.seq, y = ul95), data = dfCI,col='black',alpha=0.8,lty=2) +
+  #geom_line(aes(x = se.seq, y = ll99), data = dfCI,col='red') +
+  #geom_line(aes(x = se.seq, y = ul99), data = dfCI,col='red') +
+  geom_line(aes(x=x,y=y),col='black',data=,dfcenter,alpha=0.8,lty=2)+
+  geom_point()+
+  annotate("text", x = min(both$se), y = 0.7,
+           label = paste('Egger test: p=',round(et$pval,2),sep='')) +
+  scale_x_reverse()+
+  scale_y_continuous(breaks=seq(-1.25,2,0.25))+
+  coord_flip()+
+     annotate(geom = "polygon", x = c(max(se.seq), 0, max(se.seq)),
+              y = c(min(dfCI$ll95), estimate,max(dfCI$ul95)), fill = "gray", alpha = 0.1 )+
+  theme_minimal()+
+  labs(x='Standard Error',
+       y='Log Relative Risk')
+```
+
+
+
+#### Males
+
+##### With outliers
+
+```{r}
+male=estimates %>% 
+  filter(metric=='Incidence' & sub=='Male')
+```
+
+Not enough studies
+
+
+#### Females without outliers
+
+```{r}
+female=estimates %>% 
+  filter(metric=='Incidence' & sub=='Female') 
+```
+
+Compute fixed effect model:
+
+```{r}
+# fixed effects
+fixed.incidence.female=metagen(beta,se,data=female,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=TRUE,comb.random=FALSE,sm="RR")
+# random effects
+random.incidence.female=metagen(beta,se,data=female,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=FALSE,comb.random=TRUE,
+                     method.tau="PM",prediction=TRUE,hakn=TRUE,sm="RR")
+```
+
+Summary of fixed eff
+
+```{r}
+summary(fixed.incidence.female)
+```
+
+
+Summary of the random eff
+
+```{r}
+summary(random.incidence.female)
+```
+
+Forest plot of the model of election
+
+```{r}
+meta::forest(random.incidence.female,
+             sortvar=TE,
+             #fill='lightgrey',
+             #layout = "BMJ",
+             #type.study='circle',
+             psize=rep(0.3,11),
+             lty.equi = 2,
+             cex = 0.3,
+             #circlesize=0.8,
+             #rightlabs=c('RR', "95% CI", "Weight"),
+             header.line='both',
+             weight.study='same',
+             col.circle='black',
+             col.lines='black',
+             ff.random='bold',
+             ff.predict='bold',
+             ff.hetstat='bold',
+             ff.test.overall='bold',
+             ff.random.labels = 'bold',
+             col.diamond.random='navy',
+             col.predict='red',
+             leftcols=c("Author",'Year','Country'),
+             leftlabs = c("Author", 'Year','Country'))
+```
+
+
+
+
+
+
+### Mortality
+
+#### Both sexes
+
+```{r}
+both=estimates %>% 
+  filter(metric=='Mortality' & Models=='Fully adjusted plus')
+```
+
+Compute fixed effect model:
+
+```{r}
+# fixed effects
+fixed.mortality=metagen(beta,se,data=both,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=TRUE,comb.random=FALSE,sm="RR")
+# random effects
+random.mortality=metagen(beta,se,data=both,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=FALSE,comb.random=TRUE,
+                     method.tau="PM",prediction=TRUE,hakn=TRUE,sm="RR")
+```
+
+Summary of fixed eff
+
+```{r}
+summary(fixed.mortality)
+```
+
+
+Summary of the random eff
+
+```{r}
+summary(random.mortality)
+```
+
+Forest plot of the model of election
+
+```{r}
+meta::forest(random.mortality,
+             sortvar=TE,
+             #fill='lightgrey',
+             #layout = "BMJ",
+             #type.study='circle',
+             psize=rep(0.3,11),
+             lty.equi = 2,
+             cex = 0.3,
+             #circlesize=0.8,
+             #rightlabs=c('RR', "95% CI", "Weight"),
+             header.line='both',
+             weight.study='same',
+             col.circle='black',
+             col.lines='black',
+             ff.random='bold',
+             ff.predict='bold',
+             ff.hetstat='bold',
+             ff.test.overall='bold',
+             ff.random.labels = 'bold',
+             col.diamond.random='navy',
+             col.predict='red',
+             leftcols=c("Author",'Year','Country'),
+             leftlabs = c("Author", 'Year','Country'))
+```
+
+
+Funnel plot
+
+```{r}
+et=metabias(random.mortality,'linreg')
+# extract estimate
+estimate=random.mortality$TE.random
+se=random.mortality$seTE.random
+se.seq=seq(0, max(both$se)+0.02, 0.01)
+#Compute vectors of the lower-limit and upper limit values for
+#the 95% CI region
+ll95 = estimate-(1.96*se.seq)
+ul95 = estimate+(1.96*se.seq)
+#
+seq.mean=seq(0,0.25,by=0.1)
+#You can ignore it.
+dfcenter=data.frame(y=estimate,
+                    x=seq(0,max(both$se)+0.02,0.01))
+dfCI = data.frame(ll95, ul95, se.seq, estimate)
+# Define fill colors for contour
+ggplot(data=both,aes(x=se,y=beta))+
+  geom_line(aes(x = se.seq, y = ll95), data = dfCI,col='black',alpha=0.8,lty=2) +
+  geom_line(aes(x = se.seq, y = ul95), data = dfCI,col='black',alpha=0.8,lty=2) +
+  #geom_line(aes(x = se.seq, y = ll99), data = dfCI,col='red') +
+  #geom_line(aes(x = se.seq, y = ul99), data = dfCI,col='red') +
+  geom_line(aes(x=x,y=y),col='black',data=,dfcenter,alpha=0.8,lty=2)+
+  geom_point()+
+  annotate("text", x = min(both$se), y = 0.7,
+           label = paste('Egger test: p=',round(et$pval,2),sep='')) +
+  scale_x_reverse()+
+  scale_y_continuous(breaks=seq(-1.25,2,0.25))+
+  coord_flip()+
+     annotate(geom = "polygon", x = c(max(se.seq), 0, max(se.seq)),
+              y = c(min(dfCI$ll95), estimate,max(dfCI$ul95)), fill = "gray", alpha = 0.1 )+
+  theme_minimal()+
+  labs(x='Standard Error',
+       y='Log Relative Risk')
+```
+
+
+
+
+#### Males
+
+```{r}
+male=estimates %>% 
+  filter(metric=='Mortality' & sub=='Male')
+male[2,'Country']='China'
+```
+
+Compute fixed effect model:
+
+```{r}
+# fixed effects
+fixed.mortality.male=metagen(beta,se,data=male,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=TRUE,comb.random=FALSE,sm="RR")
+# random effects
+random.mortality.male=metagen(beta,se,data=male,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=FALSE,comb.random=TRUE,
+                     method.tau="PM",prediction=TRUE,hakn=TRUE,sm="RR")
+```
+
+Summary of fixed eff
+
+```{r}
+summary(fixed.mortality.male)
+```
+
+
+Summary of the random eff
+
+```{r}
+summary(random.mortality.male)
+```
+
+Forest plot of the model of election
+
+```{r}
+meta::forest(random.mortality.male,
+             sortvar=TE,
+             #fill='lightgrey',
+             #layout = "BMJ",
+             #type.study='circle',
+             psize=rep(0.3,11),
+             lty.equi = 2,
+             cex = 0.3,
+             #circlesize=0.8,
+             #rightlabs=c('RR', "95% CI", "Weight"),
+             header.line='both',
+             weight.study='same',
+             col.circle='black',
+             col.lines='black',
+             ff.random='bold',
+             ff.predict='bold',
+             ff.hetstat='bold',
+             ff.test.overall='bold',
+             ff.random.labels = 'bold',
+             col.diamond.random='navy',
+             col.predict='red',
+             leftcols=c("Author",'Year','Country'),
+             leftlabs = c("Author",'Year','Country'))
+```
+
+
+
+
+
+#### Females
+
+```{r}
+female=estimates %>% 
+  filter(metric=='Mortality' & sub=='Female')
+female[2,'Country']='China'
+```
+
+Compute fixed effect model:
+
+```{r}
+# fixed effects
+fixed.mortality.female=metagen(beta,se,data=female,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=TRUE,comb.random=FALSE,sm="RR")
+# random effects
+random.mortality.female=metagen(beta,se,data=female,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=FALSE,comb.random=TRUE,
+                     method.tau="PM",prediction=TRUE,hakn=TRUE,sm="RR")
+```
+
+Summary of fixed eff
+
+```{r}
+summary(fixed.mortality.female)
+```
+
+
+Summary of the random eff
+
+```{r}
+summary(random.mortality.female)
+```
+
+Forest plot of the model of election
+
+```{r}
+meta::forest(fixed.mortality.female,
+             sortvar=TE,
+             #fill='lightgrey',
+             #layout = "BMJ",
+             #type.study='circle',
+             psize=rep(0.3,11),
+             lty.equi = 2,
+             cex = 0.3,
+             #circlesize=0.8,
+             #rightlabs=c('RR', "95% CI", "Weight"),
+             header.line='both',
+             weight.study='same',
+             col.circle='black',
+             col.lines='black',
+             ff.random='bold',
+             ff.predict='bold',
+             ff.hetstat='bold',
+             ff.test.overall='bold',
+             ff.random.labels = 'bold',
+             col.diamond.random='navy',
+             col.predict='red',
+             leftcols=c("Author",'Year','Country'),
+             leftlabs = c("Author",'Year','Country'))
+```
+
+
+
+
+
+
+# Smoker
+
+```{r}
+smoker=estimates %>% 
+  filter(sub=='Smoker')
+```
+
+Compute fixed effect model:
+
+```{r}
+# fixed effects
+fixed.smoker=metagen(beta,se,data=smoker,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=TRUE,comb.random=FALSE,sm="RR")
+# random effects
+random.smoker=metagen(beta,se,data=smoker,
+                     studlab=paste(Author,sep=","),
+                     comb.fixed=FALSE,comb.random=TRUE,
+                     method.tau="PM",prediction=TRUE,hakn=TRUE,sm="RR")
+```
+
+Summary of fixed eff
+
+```{r}
+summary(fixed.smoker)
+```
+
+
+Summary of the random eff
+
+```{r}
+summary(random.smoker)
+```
+
+Forest plot of the model of election
+
+```{r}
+meta::forest(fixed.smoker,
+             sortvar=TE,
+             #fill='lightgrey',
+             #layout = "BMJ",
+             #type.study='circle',
+             psize=rep(0.3,11),
+             lty.equi = 2,
+             cex = 0.3,
+             #circlesize=0.8,
+             #rightlabs=c('RR', "95% CI", "Weight"),
+             header.line='both',
+             weight.study='same',
+             col.circle='black',
+             col.lines='black',
+             ff.random='bold',
+             ff.predict='bold',
+             ff.hetstat='bold',
+             ff.test.overall='bold',
+             ff.random.labels = 'bold',
+             col.diamond.random='navy',
+             col.predict='red',
+             leftcols=c("studlab",'Year', 'metric', 'specificity'),
+             leftlabs = c("Study",'Year','Metric','Specificity'))
+```
+
+
+
